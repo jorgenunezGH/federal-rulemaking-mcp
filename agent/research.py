@@ -53,19 +53,41 @@ class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     status: Literal["answered", "abstained", "declined"]
     claims: list[Claim] = Field(default_factory=list)
-    reason: Literal["unavailable", "out_of_scope", ""] = ""
+    reason: Literal[
+        "unavailable", "out_of_scope", "not_found", "offer_research", ""
+    ] = ""
 
 
-def resolve(raw, records):
+def parse_answer(raw):
     answer = Answer.model_validate_json(raw)
     if answer.status != "answered":
-        expected = "unavailable" if answer.status == "abstained" else "out_of_scope"
-        if answer.claims or answer.reason != expected:
+        expected = (
+            {"unavailable", "not_found"}
+            if answer.status == "abstained"
+            else {"out_of_scope", "offer_research"}
+        )
+        if answer.claims or answer.reason not in expected:
             raise ValueError("Invalid non-answer")
-        return answer.model_dump()
+        return answer
     if not answer.claims or answer.reason:
         raise ValueError("Missing evidence")
 
+    return answer
+
+
+def non_answer(answer):
+    result = answer.model_dump()
+    if answer.reason == "offer_research":
+        result["message"] = (
+            "I can retrieve the rule and its comment requirements instead."
+        )
+    return result
+
+
+def resolve(raw, records):
+    answer = parse_answer(raw)
+    if answer.status != "answered":
+        return non_answer(answer)
     claims = []
     for claim in answer.claims:
         row = records[claim.record]
@@ -110,7 +132,7 @@ def complete(messages, tools, model, key):
         json={
             "model": model,
             "messages": messages,
-            "tools": tools,
+            **({"tools": tools} if tools else {}),
             "response_format": {"type": "json_object"},
             "store": False,
         },
@@ -138,9 +160,12 @@ async def discover(client):
     ]
 
 
-async def research(query, client, tools, ask, trace, redact):
+async def research(query, client, tools, ask, trace, redact, *, prompt=PROMPT):
     messages = [
-        {"role": "system", "content": PROMPT + "\nUTC: " + trace["started"]},
+        {
+            "role": "system",
+            "content": prompt + "\nUTC: " + trace.get("as_of", trace["started"]),
+        },
         {"role": "user", "content": query},
     ]
     records = {}
@@ -151,7 +176,15 @@ async def research(query, client, tools, ask, trace, redact):
         actions = reply.get("tool_calls")
         if not actions:
             trace["raw_answer"] = redact(reply["content"] or "")
+            if client is None:
+                # Baseline predictions are never promoted to verified evidence.
+                prediction = parse_answer(trace["raw_answer"])
+                if prediction.status != "answered":
+                    return non_answer(prediction)
+                return prediction.model_dump()
             return resolve(trace["raw_answer"], records)
+        if client is None:
+            raise ValueError("Unexpected baseline tool request")
         messages.append({"role": "assistant", "content": None, "tool_calls": actions})
         for action in actions:
             if len(calls) >= MAX_CALLS:
@@ -161,6 +194,8 @@ async def research(query, client, tools, ask, trace, redact):
             if name not in TOOLS:
                 raise ValueError("Unexpected tool")
             args = json.loads(redact(function["arguments"]))
+            if not isinstance(args, dict):
+                raise TypeError("Tool arguments must be an object")
             entry = {"tool": name, "arguments": args, "started": now()}
             calls.append(entry)
             result = await client.call_tool(name, args)
