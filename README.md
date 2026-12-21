@@ -172,7 +172,7 @@ All tests run offline. Upstream failure conditions — rate limiting, server
 errors, timeouts, unauthorized responses — are verified by mocking the HTTP
 layer rather than by exhausting the live 1,000-per-hour quota.
 
-### Evaluation scenarios
+### Tool-level evaluation scenarios
 
 | Measure | Result |
 | --- | --- |
@@ -230,6 +230,10 @@ remediation, Node.js installation, or access to a hosted environment.
 ---
 
 ## Evaluation
+
+Run the [research agent](docs/research_agent.md) against the 12 golden questions
+with in-process MCP and local claim-level traces. The 22 historical passes below
+measure tool functionality. Agent accuracy remains unmeasured.
 
 | File | Purpose |
 | --- | --- |
@@ -370,7 +374,7 @@ at any point during this project.**
 | Comment status resolution | 6 branches verified |
 | Tools implemented | 4 of 4 |
 | Unit test suite | 85 passing |
-| Evaluation scenarios | 22 of 22 executed, 22 of 22 passed |
+| Tool-level evaluation scenarios | 22 of 22 executed, 22 of 22 passed |
 | Local MCP runtime | Blocked — managed-workstation DLL restriction |
 | MCP Inspector | Pending Node.js installation |
 | Write integration | Deferred |

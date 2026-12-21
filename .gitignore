@@ -26,3 +26,6 @@ desktop.ini
 # Diagnostic artifacts
 sample_document_response.json
 discover_fields.py
+
+# Local research runs
+evaluations/traces/
