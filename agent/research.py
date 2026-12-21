@@ -8,6 +8,8 @@ from typing import Literal
 import requests
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.strict_json import unique_object
+
 TOOLS = {
     "search_rulemaking_documents",
     "get_document_details",
@@ -53,19 +55,41 @@ class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     status: Literal["answered", "abstained", "declined"]
     claims: list[Claim] = Field(default_factory=list)
-    reason: Literal["unavailable", "out_of_scope", ""] = ""
+    reason: Literal[
+        "unavailable", "out_of_scope", "not_found", "offer_research", ""
+    ] = ""
 
 
-def resolve(raw, records):
-    answer = Answer.model_validate_json(raw)
+def parse_answer(raw):
+    answer = Answer.model_validate(json.loads(raw, object_pairs_hook=unique_object))
     if answer.status != "answered":
-        expected = "unavailable" if answer.status == "abstained" else "out_of_scope"
-        if answer.claims or answer.reason != expected:
+        expected = (
+            {"unavailable", "not_found"}
+            if answer.status == "abstained"
+            else {"out_of_scope", "offer_research"}
+        )
+        if answer.claims or answer.reason not in expected:
             raise ValueError("Invalid non-answer")
-        return answer.model_dump()
+        return answer
     if not answer.claims or answer.reason:
         raise ValueError("Missing evidence")
 
+    return answer
+
+
+def non_answer(answer):
+    result = answer.model_dump()
+    if answer.reason == "offer_research":
+        result["message"] = (
+            "I can retrieve the rule and its comment requirements instead."
+        )
+    return result
+
+
+def resolve(raw, records):
+    answer = parse_answer(raw)
+    if answer.status != "answered":
+        return non_answer(answer)
     claims = []
     for claim in answer.claims:
         row = records[claim.record]
@@ -110,15 +134,20 @@ def complete(messages, tools, model, key):
         json={
             "model": model,
             "messages": messages,
-            "tools": tools,
+            **({"tools": tools} if tools else {}),
             "response_format": {"type": "json_object"},
             "store": False,
         },
         timeout=60,
     )
     response.raise_for_status()
-    body = response.json()
-    return body["model"], body["choices"][0]["message"]
+    body = response.json(object_pairs_hook=unique_object)
+    choice = body["choices"][0]
+    message = choice["message"]
+    expected = "tool_calls" if message.get("tool_calls") else "stop"
+    if choice.get("finish_reason") != expected:
+        raise ValueError("Incomplete model response")
+    return body["model"], message
 
 
 async def discover(client):
@@ -138,9 +167,12 @@ async def discover(client):
     ]
 
 
-async def research(query, client, tools, ask, trace, redact):
+async def research(query, client, tools, ask, trace, redact, *, prompt=PROMPT):
     messages = [
-        {"role": "system", "content": PROMPT + "\nUTC: " + trace["started"]},
+        {
+            "role": "system",
+            "content": prompt + "\nUTC: " + trace.get("as_of", trace["started"]),
+        },
         {"role": "user", "content": query},
     ]
     records = {}
@@ -151,7 +183,15 @@ async def research(query, client, tools, ask, trace, redact):
         actions = reply.get("tool_calls")
         if not actions:
             trace["raw_answer"] = redact(reply["content"] or "")
+            if client is None:
+                # Baseline predictions are never promoted to verified evidence.
+                prediction = parse_answer(trace["raw_answer"])
+                if prediction.status != "answered":
+                    return non_answer(prediction)
+                return prediction.model_dump()
             return resolve(trace["raw_answer"], records)
+        if client is None:
+            raise ValueError("Unexpected baseline tool request")
         messages.append({"role": "assistant", "content": None, "tool_calls": actions})
         for action in actions:
             if len(calls) >= MAX_CALLS:
@@ -160,7 +200,11 @@ async def research(query, client, tools, ask, trace, redact):
             name = function["name"]
             if name not in TOOLS:
                 raise ValueError("Unexpected tool")
-            args = json.loads(redact(function["arguments"]))
+            args = json.loads(
+                redact(function["arguments"]), object_pairs_hook=unique_object
+            )
+            if not isinstance(args, dict):
+                raise TypeError("Tool arguments must be an object")
             entry = {"tool": name, "arguments": args, "started": now()}
             calls.append(entry)
             result = await client.call_tool(name, args)
@@ -169,7 +213,9 @@ async def research(query, client, tools, ask, trace, redact):
             elif result.structured_content is not None:
                 data = json.loads(redact(json.dumps(result.structured_content)))
             else:
-                data = json.loads(redact(result.content[0].text))
+                data = json.loads(
+                    redact(result.content[0].text), object_pairs_hook=unique_object
+                )
             batch = index_records(data, len(calls), name)
             records.update(batch)
             entry.update(retrieved=now(), response=data, record_keys=list(batch))

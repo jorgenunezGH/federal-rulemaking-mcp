@@ -26,6 +26,22 @@ def revision():
         return None
 
 
+async def attempt(query, client, tools, ask, trace, redact, prompt):
+    trace["final_response_complete"] = False
+    try:
+        answer = await research(query, client, tools, ask, trace, redact, prompt=prompt)
+        trace["answer"] = answer
+        trace["final_response_complete"] = True
+        status = answer["status"]
+    except Exception as error:  # noqa: BLE001 - isolate failed questions
+        # Keep partial evidence but never serialize exception bodies or headers.
+        status = "error"
+        trace["error"] = type(error).__name__
+        if getattr(error, "response", None) is not None:
+            trace["http_status"] = error.response.status_code
+    return status
+
+
 async def run(client, ask, model, output, secrets=()):
     def redact(value):
         for secret in secrets:
@@ -61,17 +77,8 @@ async def run(client, ask, model, output, secrets=()):
                 models=[],
                 review="pending",
             )
-            try:
-                answer = await research(query, client, tools, ask, trace, redact)
-                trace["answer"] = answer
-                status = answer["status"]
-            except Exception as error:  # noqa: BLE001 - isolate failed questions
-                # Keep partial evidence but never serialize exception bodies or headers.
-                status = "error"
-                failures += 1
-                trace["error"] = type(error).__name__
-                if getattr(error, "response", None) is not None:
-                    trace["http_status"] = error.response.status_code
+            status = await attempt(query, client, tools, ask, trace, redact, PROMPT)
+            failures += status == "error"
             trace.update(status=status, finished=now())
             file.write(redact(json.dumps(trace)) + "\n")
             file.flush()

@@ -250,6 +250,16 @@ remediation, Node.js installation, or access to a hosted environment.
 
 ## Evaluation
 
+### v0.3.0 evaluation workflow
+
+Run `python -m agent.evaluate` for a paired comparison or
+`python -m agent.evaluate --repetitions 5` for 120 attempts across the
+12 questions. The [evaluation guide](docs/agent_evaluation.md) explains
+the no-tool baseline, eight fixed checks, four separate diagnostics and
+local Markdown and JSON reports. Live runs require credentials and may
+incur charges. No measured live accuracy is claimed.
+
+
 Run the [research agent](docs/research_agent.md) against the 12 golden questions
 with in-process MCP and local claim-level traces. The 22 historical passes below
 measure tool functionality. Agent accuracy remains unmeasured.
