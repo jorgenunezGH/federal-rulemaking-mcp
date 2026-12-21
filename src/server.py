@@ -287,7 +287,7 @@ def get_comment_requirements(document_id: str) -> dict:
         document_id=resolved_id,
         title=attrs["title"],
         calculation={
-            "version": "comment-status-v2",
+            "version": "comment-status-v3",
             "evaluated_at_utc": now.isoformat(),
             "inputs": {
                 key: attrs[key] for key in (

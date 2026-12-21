@@ -144,7 +144,30 @@ def test_mcp_issues_no_citation_for_bad_or_inconclusive_records(response):
                 "search_rulemaking_documents", {"search_term": "test"}, {"data": []}
             )
             assert empty["results"] == [] and "error_code" not in empty
+            late = {
+                "title": "Late submissions accepted",
+                "withinCommentPeriod": False,
+                "openForComment": True,
+                "allowLateComments": True,
+                "commentEndDate": "2021-05-27T00:00:00Z",
+            }
+            result = await call(
+                comment, args, {"data": {"id": DOC, "attributes": late}}
+            )
+            assert result["status"] == "closed_late_comments_accepted"
+            assert result["accepting_comments"] is True
+            assert (
+                result["comment_url"] == f"https://www.regulations.gov/commenton/{DOC}"
+            )
+            assert index_records(result, 1, comment)
+
             for fields in [
+                {
+                    "commentStartDate": "2020-01-01T00:00:00Z",
+                    "commentEndDate": "2099-01-01T00:00:00Z",
+                    "withinCommentPeriod": True,
+                    "openForComment": False,
+                },
                 {},
                 {"withinCommentPeriod": False},
                 {"commentEndDate": "bad", "withinCommentPeriod": True},

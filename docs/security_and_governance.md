@@ -110,6 +110,12 @@ The Regulations.gov API exposes both a `withinCommentPeriod` boolean and
 explicit `commentStartDate` and `commentEndDate` fields. These can
 disagree.
 
+Withdrawal takes priority. Otherwise, when `withinCommentPeriod=true`
+and `openForComment=false`, the tool returns `INSUFFICIENT_EVIDENCE`
+without a submission link or eligibility assertion. The reverse combination
+can support late submissions when the deadline has passed and
+`allowLateComments=true`.
+
 **Rule applied:** `withinCommentPeriod` takes precedence over locally
 computed date comparisons.
 

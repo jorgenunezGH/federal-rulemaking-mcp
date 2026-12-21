@@ -216,19 +216,22 @@ Evaluated in this order:
 
 1. **`withdrawn` is true** → `WITHDRAWN`. A withdrawn document cannot
    meaningfully accept comments regardless of its date fields.
-2. **Both date keys explicitly null** with `withinCommentPeriod=false`
+2. **Conflicting flags**. If `withinCommentPeriod=true` and
+   `openForComment=false`, return `INSUFFICIENT_EVIDENCE` before considering
+   dates. The reverse combination can indicate late acceptance under step 6.
+3. **Both date keys explicitly null** with `withinCommentPeriod=false`
    and no affirmative open or late flag → `NOT_APPLICABLE`. Omitted date
    keys alone do not establish this. Malformed, timezone-free or reversed
    dates result in insufficient evidence.
-3. **Start date is in the future** → `NOT_YET_OPEN`, with days until open.
-4. **`withinCommentPeriod` is true** → `OPEN`, with days remaining.
-5. **End date has passed** with `withinCommentPeriod=false` and an explicit
+4. **Start date is in the future** → `NOT_YET_OPEN`, with days until open.
+5. **`withinCommentPeriod` is true** → `OPEN`, with days remaining.
+6. **End date has passed** with `withinCommentPeriod=false` and an explicit
    late-comment flag → `CLOSED_LATE_ACCEPTED` or `CLOSED` when consistent
    with any supplied `openForComment` flag.
-6. **Unresolved eligibility** → `INSUFFICIENT_EVIDENCE`. The tool omits
+7. **Unresolved eligibility** → `INSUFFICIENT_EVIDENCE`. The tool omits
    eligibility, status and submission links and supplies no citable URL.
 
-The calculator version is `comment-status-v2`. Its evidence snapshot now
+The calculator version is `comment-status-v3`. Its evidence snapshot
 includes `openForComment` when supplied. Replay earlier traces at the
 revision recorded in each trace.
 

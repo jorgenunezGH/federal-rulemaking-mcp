@@ -58,6 +58,11 @@ def resolve_comment_status(
             None,
         )
 
+    # An active window alone cannot establish that submissions are accepted.
+    # The reverse combination can be legitimate for late comments.
+    if within is True and attrs.get("openForComment") is False:
+        return unknown
+
     if (
         (attrs.get("commentStartDate") is not None and start is None)
         or (attrs.get("commentEndDate") is not None and end is None)

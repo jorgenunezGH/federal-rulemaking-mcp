@@ -279,7 +279,7 @@ def test_error_boundary_and_replay(tmp_path, monkeypatch):
         assert call["response"]["http_status"] == 503
     evidence = row["calculation"]
     assert evidence["inputs"] == attrs
-    assert evidence["version"] == "comment-status-v2"
+    assert evidence["version"] == "comment-status-v3"
     reference = datetime.fromisoformat(evidence["evaluated_at_utc"])
     assert reference.utcoffset().total_seconds() == 0
     replay = resolve_comment_status(evidence["inputs"], reference)

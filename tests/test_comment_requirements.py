@@ -201,3 +201,26 @@ def test_open_period_ending_today_reports_zero_days():
     assert status is CommentStatus.OPEN
     assert remaining == 0
     assert "closing today" in summary
+
+
+@pytest.mark.parametrize("start_offset", [-10, 5])
+def test_conflicting_eligibility_flags_override_date_inferences(start_offset):
+    attrs = {
+        "commentStartDate": _iso(NOW + timedelta(days=start_offset)),
+        "commentEndDate": _iso(NOW + timedelta(days=10)),
+        "withinCommentPeriod": True,
+        "openForComment": False,
+    }
+    status, _, remaining, elapsed = resolve_comment_status(attrs, NOW)
+    assert status is CommentStatus.UNKNOWN
+    assert remaining is None and elapsed is None
+
+
+@pytest.mark.parametrize("open_flag", [None, True])
+def test_no_explicit_conflict_preserves_open_status(open_flag):
+    attrs = {
+        "commentEndDate": _iso(NOW + timedelta(days=10)),
+        "withinCommentPeriod": True,
+        "openForComment": open_flag,
+    }
+    assert resolve_comment_status(attrs, NOW)[0] is CommentStatus.OPEN
