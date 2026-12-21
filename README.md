@@ -10,6 +10,22 @@ read-only access to federal rulemaking data from the Regulations.gov API.
 
 ---
 
+## Project history
+
+Team 003 submitted the read-only Regulations.gov MCP server to the
+GSA × IBM MCP Hackathon. The [original submission](https://github.com/jorgenunezGH/federal-rulemaking-mcp/tree/v0.1.0-hackathon)
+is preserved at commit `19f979b`. The tag identifies the committed source
+and documentation.
+
+After the hackathon, Jorge Nunez continued the project as professional
+development in response to the judges’ feedback on documentation and
+agent accuracy. [Version 0.2.0](https://github.com/jorgenunezGH/federal-rulemaking-mcp/releases/tag/v0.2.0)
+adds a research agent, field-level source checks and stricter validation
+of government records. These changes came after judging.
+
+See the [changelog](CHANGELOG.md) for the differences and the
+[agent guide](docs/research_agent.md) for the 12-question evaluation.
+
 ## Purpose
 
 Program analysts in the Public Buildings Service evaluate proposed
@@ -136,9 +152,13 @@ REGULATIONS_API_KEY=your_api_key_here
 
 ## Running Tests
 
-Offline unit tests, no network or MCP dependency:
+For the full offline suite, use Python 3.12 and the MCP SDK 2 dependencies
+in a fresh virtual environment. The HTTP mocks need a nonempty placeholder
+key. Use a separate test shell so the placeholder stays out of live runs.
 
 ```powershell
+python -m pip install -r agent/requirements.txt
+$env:REGULATIONS_API_KEY = "offline-placeholder"
 python -m pytest -v
 ```
 
@@ -160,19 +180,18 @@ python find_open_comment_docs.py  # locate live open comment windows
 
 ---
 
-## Verified Results
+## Evaluation evidence
 
-## Unit tests
+### Version 0.2.0
 
-```text
-85 passed in 0.49s
-```
+All 139 offline tests passed with scripted model replies and simulated
+government responses for integration tests. Live agent accuracy and the
+performance of the stricter validation rules on live records remain unmeasured.
 
-All tests run offline. Upstream failure conditions — rate limiting, server
-errors, timeouts, unauthorized responses — are verified by mocking the HTTP
-layer rather than by exhausting the live 1,000-per-hour quota.
+### Historical tool-level evaluation
 
-### Tool-level evaluation scenarios
+The following results describe the earlier server evaluation. Direct tool
+calls did not measure an agent’s ability to choose tools or answer questions.
 
 | Measure | Result |
 | --- | --- |
@@ -183,7 +202,7 @@ layer rather than by exhausting the live 1,000-per-hour quota.
 | Max latency, live calls | 2.34s |
 | Rubric threshold | 5.00s |
 
-## Comment status branches verified
+### Historical comment status checks
 
 | Status | Verified on |
 | --- | --- |
@@ -288,6 +307,8 @@ Detail: [`docs/api_feasibility.md`](docs/api_feasibility.md)
 ```text
 federal-rulemaking-mcp/
 ├── README.md
+├── CHANGELOG.md
+├── agent/                         research runner and evidence checks
 ├── requirements.txt
 ├── pytest.ini
 ├── .env.example
@@ -367,14 +388,14 @@ at any point during this project.**
 | Component | Status |
 | --- | --- |
 | API feasibility (Read) | Verified |
-| Regulations.gov client | Working against live API |
-| Pydantic models | Validating real payloads |
-| Comment status resolution | 6 branches verified |
+| Regulations.gov client | Earlier live API checks completed, v0.2.0 validation tested offline |
+| Pydantic models | Record validation covered by offline tests |
+| Comment status resolution | Six outcomes plus abstention on insufficient evidence |
 | Tools implemented | 4 of 4 |
-| Unit test suite | 85 passing |
-| Tool-level evaluation scenarios | 22 of 22 executed, 22 of 22 passed |
+| Offline test suite | 139 passing in v0.2.0 |
+| Historical tool-level scenarios | 22 of 22 executed, 22 of 22 passed |
 | Local MCP runtime | Blocked — managed-workstation DLL restriction |
 | MCP Inspector | Pending Node.js installation |
 | Write integration | Deferred |
 
-Remaining blockers are environmental, not design-related.
+The agent runs in process on supported systems. See the [setup guide](docs/research_agent.md).
