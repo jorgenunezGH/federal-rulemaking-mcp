@@ -139,6 +139,7 @@ class CommentStatus(str, Enum):
     CLOSED_LATE_ACCEPTED = "closed_late_comments_accepted"
     CLOSED = "closed"
     NOT_YET_OPEN = "not_yet_open"
+    UNKNOWN = "unknown"
     NOT_APPLICABLE = "not_applicable"
     WITHDRAWN = "withdrawn"
 

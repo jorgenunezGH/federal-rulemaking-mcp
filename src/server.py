@@ -79,7 +79,7 @@ def search_rulemaking_documents(
     except RegulationsClientError as e:
         return {"results": [], "total_found": 0, **e.public_error()}
 
-    data = raw.get("data", [])
+    data = raw["data"]
     total = raw.get("meta", {}).get("totalElements", len(data))
 
     # An empty result set is a valid answer, not a failure. A clear message
@@ -93,14 +93,14 @@ def search_rulemaking_documents(
 
     results = []
     for doc in data:
-        attrs = doc.get("attributes", {})
+        attrs = doc["attributes"]
         results.append(
             DocumentResult(
-                document_id=doc.get("id", "unknown"),
-                title=attrs.get("title", "No title available"),
+                document_id=doc["id"],
+                title=attrs["title"],
                 document_type=attrs.get("documentType"),
                 posted_date=attrs.get("postedDate"),
-                source_url=f"{REG_GOV_DOC_BASE}{doc.get('id', '')}",
+                source_url=f"{REG_GOV_DOC_BASE}{doc['id']}",
             )
         )
 
@@ -138,13 +138,13 @@ def get_document_details(document_id: str) -> dict:
             **e.public_error(),
         }
 
-    data = raw.get("data", {})
-    attrs = data.get("attributes", {})
-    resolved_id = data.get("id", params.document_id)
+    data = raw["data"]
+    attrs = data["attributes"]
+    resolved_id = data["id"]
 
     return DocumentDetailOutput(
         document_id=resolved_id,
-        title=attrs.get("title", "No title available"),
+        title=attrs["title"],
         document_type=attrs.get("documentType"),
         subtype=attrs.get("subtype"),
         agency_id=attrs.get("agencyId"),
@@ -189,9 +189,9 @@ def get_docket_details(docket_id: str) -> dict:
             **e.public_error(),
         }
 
-    data = raw.get("data", {})
-    attrs = data.get("attributes", {})
-    resolved_id = data.get("id", params.docket_id)
+    data = raw["data"]
+    attrs = data["attributes"]
+    resolved_id = data["id"]
 
     # Derive a plain boolean from the API's docketType vocabulary so the
     # agent does not need to know that "Nonrulemaking" is the negative case.
@@ -207,7 +207,7 @@ def get_docket_details(docket_id: str) -> dict:
 
     return DocketDetailOutput(
         docket_id=resolved_id,
-        title=attrs.get("title", "No title available"),
+        title=attrs["title"],
         short_title=attrs.get("shortTitle"),
         agency_id=attrs.get("agencyId"),
         program=attrs.get("program"),
@@ -231,7 +231,8 @@ def get_comment_requirements(document_id: str) -> dict:
     status with a plain-language summary suitable for a briefing.
 
     Reports one of: open, closed with late comments accepted, closed, not
-    yet open, withdrawn, or not applicable.
+    yet open, withdrawn, or not applicable. Abstain from eligibility
+    conclusions on INVALID_UPSTREAM_RECORD or INSUFFICIENT_EVIDENCE.
     """
     try:
         params = CommentRequirementsInput(document_id=document_id)
@@ -253,9 +254,9 @@ def get_comment_requirements(document_id: str) -> dict:
             **e.public_error(),
         }
 
-    data = raw.get("data", {})
-    attrs = data.get("attributes", {})
-    resolved_id = data.get("id", params.document_id)
+    data = raw["data"]
+    attrs = data["attributes"]
+    resolved_id = data["id"]
 
     # Capture a single reference time so every derived date figure in the
     # response is internally consistent.
@@ -264,6 +265,14 @@ def get_comment_requirements(document_id: str) -> dict:
     status, summary, days_remaining, days_since_closed = resolve_comment_status(
         attrs, now
     )
+
+    if status is CommentStatus.UNKNOWN:
+        return {
+            "document_id": resolved_id,
+            "source_url": "",
+            "error_code": "INSUFFICIENT_EVIDENCE",
+            "message": summary,
+        }
 
     accepting = status in (
         CommentStatus.OPEN,
@@ -276,13 +285,13 @@ def get_comment_requirements(document_id: str) -> dict:
 
     return CommentRequirementsOutput(
         document_id=resolved_id,
-        title=attrs.get("title", "No title available"),
+        title=attrs["title"],
         calculation={
-            "version": "comment-status-v1",
+            "version": "comment-status-v2",
             "evaluated_at_utc": now.isoformat(),
             "inputs": {
                 key: attrs[key] for key in (
-                    "commentStartDate", "commentEndDate", "withinCommentPeriod",
+                    "commentStartDate", "commentEndDate", "withinCommentPeriod", "openForComment",
                     "allowLateComments", "withdrawn",
                 ) if key in attrs
             },

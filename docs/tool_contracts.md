@@ -2,12 +2,21 @@
 
 **Track:** Service "Read" Integration
 **Total tools:** 4
-**Status:** All four implemented and verified against the live API
-**Last updated:** 2026-09-03
+**Status:** Four tools implemented. The updated record checks have offline coverage.
 
 All tools are read-only. Only HTTP GET requests are issued. Every
 successful response includes a `source_url` pointing to the authoritative
 Regulations.gov record.
+
+### Upstream evidence requirements
+
+For a single lookup, the returned ID must match the request exactly. Every
+record must have a valid ID, the correct resource type if supplied, an
+attributes object, a nonblank title and valid types for supported fields.
+A malformed HTTP 200 response returns `INVALID_UPSTREAM_RECORD` with no
+citable result. The server rejects the entire search page if a hit fails
+validation. An empty list with no conflicting total is a valid empty search.
+Neither invalid records nor inconclusive eligibility authorize a conclusion.
 
 ---
 
@@ -199,7 +208,7 @@ another into a single unambiguous status.
 | `closed` | Window closed, late comments not permitted |
 | `not_yet_open` | Window has a future start date |
 | `withdrawn` | Document withdrawn; not accepting comments |
-| `not_applicable` | No comment period, or status unresolvable |
+| `not_applicable` | Explicit evidence of no comment period |
 
 ### Resolution precedence
 
@@ -207,13 +216,21 @@ Evaluated in this order:
 
 1. **`withdrawn` is true** → `WITHDRAWN`. A withdrawn document cannot
    meaningfully accept comments regardless of its date fields.
-2. **No start and no end date** → `NOT_APPLICABLE`.
+2. **Both date keys explicitly null** with `withinCommentPeriod=false`
+   and no affirmative open or late flag → `NOT_APPLICABLE`. Omitted date
+   keys alone do not establish this. Malformed, timezone-free or reversed
+   dates result in insufficient evidence.
 3. **Start date is in the future** → `NOT_YET_OPEN`, with days until open.
 4. **`withinCommentPeriod` is true** → `OPEN`, with days remaining.
-5. **End date has passed** → `CLOSED_LATE_ACCEPTED` if
-   `allowLateComments`, otherwise `CLOSED`, with days elapsed.
-6. **Otherwise** → `NOT_APPLICABLE` with an explicit "could not be
-   determined" summary.
+5. **End date has passed** with `withinCommentPeriod=false` and an explicit
+   late-comment flag → `CLOSED_LATE_ACCEPTED` or `CLOSED` when consistent
+   with any supplied `openForComment` flag.
+6. **Unresolved eligibility** → `INSUFFICIENT_EVIDENCE`. The tool omits
+   eligibility, status and submission links and supplies no citable URL.
+
+The calculator version is `comment-status-v2`. Its evidence snapshot now
+includes `openForComment` when supplied. Replay earlier traces at the
+revision recorded in each trace.
 
 **Why the agency flag wins over local date arithmetic:** The API exposes
 both a `withinCommentPeriod` boolean and explicit dates, and they can
@@ -240,7 +257,7 @@ this tool reuses the same request as Tool 2 rather than issuing a second.
 | --- | --- |
 | Malformed ID | Validation error before any network call |
 | ID not found (404) | Clear "not found" message |
-| Unresolvable flags | `NOT_APPLICABLE` with explicit uncertainty stated |
+| Unresolvable flags | `INSUFFICIENT_EVIDENCE` with no eligibility decision |
 | Rate limit (429) | Message with retry guidance |
 
 ### Verified status branches

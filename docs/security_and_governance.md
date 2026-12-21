@@ -73,6 +73,15 @@ Covered by scenarios S04 and S07.
 
 ## Failure Behavior
 
+HTTP 200 alone does not establish provenance. The client validates the
+response envelope, each identifier and the attributes before the server
+constructs a citation. Failed validation returns `INVALID_UPSTREAM_RECORD`.
+Incomplete evidence for comment eligibility returns `INSUFFICIENT_EVIDENCE`.
+Neither response enters the agent's citation index. Missing dates cannot
+establish that a comment period never existed. See the
+[tool contracts](tool_contracts.md) and `tests/test_upstream_records.py`.
+
+
 | Condition | Behavior | Status | Verified by |
 | --- | --- | --- | --- |
 | Missing API key | Fail closed with a clear configuration error | Implemented | Manual |

@@ -1,10 +1,13 @@
 """Thin client for the Regulations.gov API v4."""
 
 import os
+import re
 from typing import Any
 
 import requests
 from dotenv import load_dotenv
+
+from src.models import DOCKET_ID_PATTERN, DOCUMENT_ID_PATTERN
 
 load_dotenv()
 
@@ -37,6 +40,93 @@ class DocumentNotFoundError(RegulationsClientError):
     a specific "not found" message to the agent rather than an opaque
     API failure. A missing record is an expected outcome, not a fault.
     """
+
+
+class InvalidRecordError(RegulationsClientError):
+    """A successful HTTP response failed the evidence contract."""
+
+    def __init__(self):
+        super().__init__("Invalid upstream record", 200)
+
+    def public_error(self) -> dict:
+        return {
+            "error_code": "INVALID_UPSTREAM_RECORD",
+            "http_status": 200,
+            "message": "Incomplete or inconsistent government record. Abstain from conclusions.",
+        }
+
+
+def validate_payload(payload, resource, identifier):
+    """Check the entire response before exposing any record or source link."""
+    if not isinstance(payload, dict) or payload.get("errors"):
+        raise InvalidRecordError()
+    data = payload.get("data")
+    if identifier is None:
+        meta = payload.get("meta", {})
+        if not isinstance(data, list) or not isinstance(meta, dict):
+            raise InvalidRecordError()
+        total = meta.get("totalElements", len(data))
+        if type(total) is not int or total < len(data) or (not data and total):
+            raise InvalidRecordError()
+        records = data
+    else:
+        records = [data]
+
+    pattern = DOCUMENT_ID_PATTERN if resource == "documents" else DOCKET_ID_PATTERN
+    for record in records:
+        if not isinstance(record, dict):
+            raise InvalidRecordError()
+        actual = record.get("id")
+        attrs = record.get("attributes")
+        if (
+            not isinstance(actual, str)
+            or not re.fullmatch(pattern, actual)
+            or (identifier is not None and actual != identifier)
+            or record.get("type", resource)
+            not in (resource, resource.removesuffix("s"))
+            or not isinstance(attrs, dict)
+            or not attrs
+        ):
+            raise InvalidRecordError()
+        title = attrs.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise InvalidRecordError()
+        for key in (
+            "openForComment",
+            "withinCommentPeriod",
+            "allowLateComments",
+            "withdrawn",
+        ):
+            if attrs.get(key) is not None and type(attrs[key]) is not bool:
+                raise InvalidRecordError()
+        for key in (
+            "documentType",
+            "postedDate",
+            "subtype",
+            "agencyId",
+            "docketId",
+            "frDocNum",
+            "frVolNum",
+            "commentStartDate",
+            "commentEndDate",
+            "docketType",
+            "shortTitle",
+            "program",
+            "rin",
+            "effectiveDate",
+            "modifyDate",
+        ):
+            if attrs.get(key) is not None and not isinstance(attrs[key], str):
+                raise InvalidRecordError()
+        keywords = attrs.get("keywords")
+        if keywords is not None and (
+            not isinstance(keywords, list)
+            or not all(isinstance(k, str) for k in keywords)
+        ):
+            raise InvalidRecordError()
+        count = attrs.get("pageCount")
+        if count is not None and (type(count) is not int or count < 0):
+            raise InvalidRecordError()
 
 
 def _headers() -> dict[str, str]:
@@ -87,8 +177,7 @@ def _get(resource, identifier=None, params=None):
         )
         if resp.status_code == 200:
             payload = resp.json()
-            if not isinstance(payload, dict):
-                raise RegulationsClientError("Invalid API response")
+            validate_payload(payload, resource, identifier)
             return payload
     except (requests.RequestException, ValueError):
         raise RegulationsClientError("Government data unavailable.") from None

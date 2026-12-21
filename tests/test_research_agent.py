@@ -261,7 +261,9 @@ def test_error_boundary_and_replay(tmp_path, monkeypatch):
         async with Client(server.mcp) as client:
             assert await run(client, ask, "mock", tmp_path) == 0
             response.status_code = 200
-            response.json.return_value = {"data": {"id": DOC, "attributes": attrs}}
+            response.json.return_value = {
+                "data": {"id": DOC, "attributes": {"title": "Example", **attrs}}
+            }
             item = await client.call_tool(
                 "get_comment_requirements", {"document_id": DOC}
             )
@@ -277,7 +279,7 @@ def test_error_boundary_and_replay(tmp_path, monkeypatch):
         assert call["response"]["http_status"] == 503
     evidence = row["calculation"]
     assert evidence["inputs"] == attrs
-    assert evidence["version"] == "comment-status-v1"
+    assert evidence["version"] == "comment-status-v2"
     reference = datetime.fromisoformat(evidence["evaluated_at_utc"])
     assert reference.utcoffset().total_seconds() == 0
     replay = resolve_comment_status(evidence["inputs"], reference)

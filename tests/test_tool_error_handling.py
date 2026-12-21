@@ -22,7 +22,9 @@ def _response(status_code: int, text: str = "") -> Mock:
     mock = Mock()
     mock.status_code = status_code
     mock.text = text
-    mock.json.return_value = {}
+    mock.json.return_value = {
+        "data": {"id": "FDA-2021-N-0270-0001", "attributes": {"title": "Example"}}
+    }
     return mock
 
 
