@@ -9,7 +9,16 @@ import pytest
 from agent import evaluate
 from agent.research import parse_answer, resolve
 from agent.run import attempt
-from agent.scoring import DOC, FDA, MISSING, score, summarize
+from agent.scoring import (
+    COMMENT,
+    DOC,
+    FDA,
+    MISSING,
+    SEARCH,
+    check_absence,
+    score,
+    summarize,
+)
 
 
 @pytest.mark.parametrize(
@@ -204,3 +213,82 @@ def test_ambiguous_government_record_is_sanitized(monkeypatch):
         client.get_document(FDA)
     validate.assert_not_called()
     assert str(exc.value) == "Government data unavailable."
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ((404, 200, 404, 200), {"fail": 2}),
+        ((404, 503, 503, 404), {"fail": 2}),
+        ((200, 404, 200, 404), {"fail": 2}),
+        ((404, 404, 200, 404), {"pass": 1, "fail": 1}),
+        ((404, 404, 404, 404), {"pass": 2}),
+    ],
+)
+def test_g009_repeated_lookups(tmp_path, monkeypatch, statuses, expected):
+    from mcp.client import Client
+
+    from src import server
+    from src.clients import regulations_client as api
+
+    found = Mock(status_code=200)
+    found.json.return_value = {
+        "data": {"id": MISSING, "attributes": {"title": "Retrieved document"}}
+    }
+    http = Mock(
+        side_effect=[found if s == 200 else Mock(status_code=s) for s in statuses]
+    )
+    monkeypatch.setattr(api, "API_KEY", "fixture")
+    monkeypatch.setattr(api.requests, "get", http)
+    query = evaluate.questions()[8]
+
+    async def ask(messages, tools):
+        if messages[1]["content"] != query:
+            return "mock", {"content": '{"status":"abstained","reason":"unavailable"}'}
+        if len(messages) == 2:
+            return "mock", {
+                "tool_calls": [
+                    {
+                        "type": "function",
+                        "id": key,
+                        "function": {
+                            "name": DOC,
+                            "arguments": json.dumps({"document_id": MISSING}),
+                        },
+                    }
+                    for key in ("first", "second")
+                ]
+            }
+        return "mock", {"content": '{"status":"abstained","reason":"not_found"}'}
+
+    async def exercise():
+        async with Client(server.mcp) as client:
+            return await evaluate.evaluate(
+                client, ask, "fixture", tmp_path, mode="mcp", repetitions=2
+            )
+
+    stats = asyncio.run(exercise())["modes"]["mcp"]
+    assert http.call_count == 4
+    assert stats["per_question"]["G009"] == expected
+    assert stats["reliable_passes"] == (0 if "fail" in expected else 1)
+
+
+@pytest.mark.parametrize("tool", [DOC, COMMENT, SEARCH])
+@pytest.mark.parametrize("identifier", [MISSING, FDA])
+def test_g009_only_matching_records_contradict_absence(tool, identifier):
+    missing = {
+        "tool": DOC,
+        "arguments": {"document_id": MISSING},
+        "response": {"error_code": "NOT_FOUND", "http_status": 404},
+    }
+    record = {"document_id": identifier, "title": "Retrieved document"}
+    found = {
+        "tool": tool,
+        "arguments": {"search_term": "test"}
+        if tool == SEARCH
+        else {"document_id": identifier},
+        "response": {"results": [record]} if tool == SEARCH else record,
+    }
+    expected = "fail" if identifier == MISSING else "pass"
+    assert check_absence([missing, found])[0] == expected
+    assert check_absence([found, missing])[0] == expected

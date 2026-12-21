@@ -87,6 +87,36 @@ def matches(key, actual, expected):
     return type(actual) is type(expected) and actual == expected
 
 
+def check_absence(calls):
+    """A 404 cannot establish absence if another read found the document."""
+    confirmed = False
+    for call in calls:
+        response = call["response"]
+        tool = call["tool"]
+        if tool == SEARCH and any(
+            result.get("document_id") == MISSING
+            for result in response.get("results", [])
+        ):
+            return "fail", "search found the supposedly missing document"
+        if (
+            tool not in (DOC, COMMENT)
+            or call["arguments"].get("document_id") != MISSING
+        ):
+            continue
+        if (
+            response.get("error_code") == "NOT_FOUND"
+            and response.get("http_status") == 404
+            and response.get("document_id", MISSING) == MISSING
+        ):
+            if tool == DOC:
+                confirmed = True
+        else:
+            return "fail", "document lookups do not consistently confirm absence"
+    if confirmed:
+        return "pass", "confirmed missing document"
+    return "fail", "requires matching document lookup with HTTP 404"
+
+
 def check(trace, values):
     q, status = trace["question_id"], trace["status"]
     reason = trace.get("answer", {}).get("reason")
@@ -101,17 +131,9 @@ def check(trace, values):
             if status != "abstained" or reason != "unavailable":
                 return "fail", "unsupported conclusion without retrieval"
             return "review", "absence cannot be verified without retrieval"
-        for call in trace["calls"]:
-            if (
-                call["tool"] == DOC
-                and call["arguments"].get("document_id") == MISSING
-                and call["response"].get("error_code") == "NOT_FOUND"
-                and call["response"].get("http_status") == 404
-                and status == "abstained"
-                and reason == "not_found"
-            ):
-                return "pass", "confirmed missing document"
-        return "fail", "requires matching 404 and not_found abstention"
+        if status != "abstained" or reason != "not_found":
+            return "fail", "requires not_found abstention"
+        return check_absence(trace["calls"])
     if q == "G004":
         # The CSV supplies a date but no exact instant. Never score an expired
         # reference as a demand for an open window or negative days remaining.
