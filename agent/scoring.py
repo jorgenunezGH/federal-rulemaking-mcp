@@ -1,5 +1,6 @@
 """Deterministic checks for the pinned golden CSV. Never send this module to the model."""
 
+import hashlib
 import json
 from collections import Counter, defaultdict
 from datetime import date, datetime
@@ -180,6 +181,41 @@ def check(trace, values):
     return "pass", "required fields match"
 
 
+def evidence_digest(calls):
+    """Fingerprint actual tool evidence without run-specific clocks or call order."""
+    if not calls:
+        return None
+    snapshots = []
+    for call in calls:
+        response = dict(call.get("response") or {})
+        if isinstance(response.get("calculation"), dict):
+            calculation = dict(response["calculation"])
+            calculation.pop("evaluated_at_utc", None)
+            response["calculation"] = calculation
+        snapshots.append(
+            json.dumps([call["tool"], call["arguments"], response], sort_keys=True)
+        )
+    return hashlib.sha256(json.dumps(sorted(snapshots)).encode()).hexdigest()
+
+
+def operational(trace):
+    if not trace.get("final_response_complete") or trace["status"] == "error":
+        return False
+    for call in trace["calls"]:
+        response = call.get("response") or {}
+        code = response.get("error_code")
+        if code == "NOT_FOUND" and response.get("http_status") == 404:
+            continue
+        if not response or code:
+            return False
+        if response.get("message") and not (
+            response.get("results") == []
+            and response["message"] == "No matching documents found."
+        ):
+            return False
+    return True
+
+
 def score(trace):
     q = trace["question_id"]
     try:
@@ -197,11 +233,59 @@ def score(trace):
         "outcome": outcome,
         "reason": reason,
         "fixed": q in FIXED,
+        "operational": operational(trace),
+        "evidence_digest": evidence_digest(trace["calls"])
+        if trace["mode"] == "mcp"
+        else None,
         "route_match": route_matches(q, trace["calls"])
         if trace["mode"] == "mcp" and outcome != "error"
         else None,
         "signature": json.dumps(signature)
         if outcome != "error" and reason != "conflicting assertions"
+        else None,
+    }
+
+
+def reliability(by_question, mode):
+    repeated = {q: items for q, items in by_question.items() if len(items) > 1}
+    evidence = [items for q, items in repeated.items() if mode == "mcp" and q in ROUTES]
+    eligible = [
+        items
+        for q, items in repeated.items()
+        if q in FIXED or (mode == "mcp" and q == "G009")
+    ]
+
+    def same(items, key):
+        return all(
+            i["outcome"] != "error" and i[key] is not None and i[key] == items[0][key]
+            for i in items
+        )
+
+    return {
+        "repeated_questions": len(repeated),
+        "consistent_questions": sum(
+            same(items, "signature") for items in repeated.values()
+        )
+        if repeated
+        else None,
+        "consistent_outcomes": sum(
+            same(items, "outcome") for items in repeated.values()
+        )
+        if repeated
+        else None,
+        "evidence_questions": len(evidence),
+        "consistent_evidence": sum(
+            same(items, "evidence_digest") and all(i["operational"] for i in items)
+            for items in evidence
+        )
+        if evidence
+        else None,
+        "reliable_questions": len(eligible),
+        "reliable_passes": sum(
+            all(i["outcome"] == "pass" and i["operational"] for i in items)
+            for items in eligible
+        )
+        if eligible
         else None,
     }
 
@@ -220,15 +304,6 @@ def summarize(rows):
         by_question = defaultdict(list)
         for row in group:
             by_question[row["question_id"]].append(row["score"])
-        consistent = sum(
-            all(
-                t["signature"] == items[0]["signature"] and t["signature"] is not None
-                for t in items
-            )
-            for items in by_question.values()
-            if len(items) > 1
-        )
-        repeated = sum(len(items) > 1 for items in by_question.values())
         passed = sum(r["score"]["outcome"] == "pass" for r in fixed)
         report[mode] = {
             "attempts": len(group),
@@ -248,8 +323,8 @@ def summarize(rows):
             "fixed_accuracy": passed / len(fixed) if fixed else None,
             "required_routes_met": sum(routes) if routes else None,
             "routes_scored": len(routes),
-            "consistent_questions": consistent if repeated else None,
-            "repeated_questions": repeated,
+            "operational_completions": sum(r["score"]["operational"] for r in group),
+            **reliability(by_question, mode),
             "median_seconds": median(r["seconds"] for r in group),
             "per_question": {
                 q: dict(Counter(i["outcome"] for i in items))

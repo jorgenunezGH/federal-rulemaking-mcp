@@ -150,7 +150,7 @@ def test_model_request(monkeypatch):
     response = Mock()
     response.json.return_value = {
         "model": "resolved",
-        "choices": [{"message": {"content": "{}"}}],
+        "choices": [{"finish_reason":"stop","message": {"content": "{}"}}],
     }
     post = Mock(return_value=response)
     monkeypatch.setattr("agent.research.requests.post", post)

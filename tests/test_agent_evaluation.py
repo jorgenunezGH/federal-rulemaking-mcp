@@ -96,7 +96,7 @@ def test_baseline_http_has_no_tools(monkeypatch):
     http = Mock()
     http.return_value.json.return_value = {
         "model": "mock",
-        "choices": [{"message": {}}],
+        "choices": [{"finish_reason": "stop", "message": {}}],
     }
     monkeypatch.setattr("agent.research.requests.post", http)
     complete([], [], "mock", "key")
@@ -207,6 +207,31 @@ def test_paired_golden_run(tmp_path, monkeypatch):
     assert report["modes"]["mcp"]["factual_passes"] == 5
     assert json.loads((folder / "summary.json").read_text()) == report
     assert "+12.50" in (folder / "report.md").read_text()
+    assert report["modes"]["mcp"]["consistent_evidence"] == 1
+    assert report["modes"]["mcp"]["reliable_passes"] == 4
+    assert report["modes"]["baseline"]["reliable_passes"] == 3
+    assert report["modes"]["baseline"]["consistent_evidence"] is None
+    assert evaluate.comparison(rows)["fixed_delta_percentage_points"] == 12.5
+    for incomplete in (
+        rows[1:],
+        rows[2:],
+        rows[:-24],
+        [rows[1], *rows[1:]],
+        *(
+            [{**rows[0], key: value}, *rows[1:]]
+            for key, value in (
+                ("as_of", "different"),
+                ("query", "different"),
+                ("models", []),
+                ("trial", 0),
+                ("final_response_complete", False),
+                ("run_id", "different"),
+            )
+        ),
+    ):
+        result = evaluate.comparison(incomplete)
+        assert result["fixed_delta_percentage_points"] is None
+        assert result["comparison_suppressed_reason"]
     rows[0]["models"] = ["different"]
     assert evaluate.comparison(rows)["fixed_delta_percentage_points"] is None
 

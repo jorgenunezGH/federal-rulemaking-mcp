@@ -27,9 +27,11 @@ def revision():
 
 
 async def attempt(query, client, tools, ask, trace, redact, prompt):
+    trace["final_response_complete"] = False
     try:
         answer = await research(query, client, tools, ask, trace, redact, prompt=prompt)
         trace["answer"] = answer
+        trace["final_response_complete"] = True
         status = answer["status"]
     except Exception as error:  # noqa: BLE001 - isolate failed questions
         # Keep partial evidence but never serialize exception bodies or headers.

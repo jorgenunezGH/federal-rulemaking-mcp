@@ -78,16 +78,51 @@ Keep traces out of Git and review before sharing. See the
 
 **Fixed accuracy** divides passes by eight times the number of repetitions
 per arm. Failures and execution errors stay in the denominator. The paired
-difference is MCP minus baseline in percentage points. It is suppressed for
-single-arm runs, missing model responses or mixed returned model versions.
-The comparison includes MCP validation and latency. It measures the two
-configured systems and cannot isolate model skill from retrieval effects.
+difference is MCP minus baseline in percentage points. It requires exactly
+one validated final response per arm for each of the 12 questions in every
+planned trial. Each pair must share its UTC reference time and pinned question.
+Run ID, requested model, dataset and prompt hashes, rubric and repetition count
+must agree across the run, with one returned model version across all turns.
+A tool selection followed by a timeout leaves the attempt incomplete.
+For single-arm, incomplete, duplicate or mismatched runs, inspect
+`comparison_suppressed_reason` in the summary or the explanation in the report.
+A valid but incorrect answer still counts as a completed response. An upstream
+failure followed by a valid abstention remains in the system comparison and
+reduces operational completions. The difference includes retrieval and
+validation effects and cannot isolate model skill.
 
-**Consistency** counts repeated questions with identical structured answers
-across all attempts within an arm, ignoring assertion order and tool-call
-indices. Errors invalidate consistency. A consistently incorrect answer can
-still repeat. A single trial has no repeatability measure. Live records can
-change between trials. Repetitions do not increase the number of unique tasks.
+**Response integrity.** Model replies require the expected finish reason
+(`stop` for a final response or `tool_calls` for a tool request). Duplicate
+JSON keys at any depth invalidate model envelopes, answers in either arm,
+tool arguments before dispatch, raw MCP text and government JSON responses.
+Government response errors are sanitized. A rejected answer cannot earn credit.
+
+## Reading reliability measures
+
+- **Operational completions** count attempts with a validated final response
+  and no failed tool calls, divided by all attempts in the arm. A valid empty
+  search or confirmed NOT_FOUND with HTTP 404 is an operational response.
+  A 503 or insufficient evidence is not. Completion alone says nothing about
+  whether the agent chose the right tools.
+- **Identical answers** compare status, reason and structured claims across
+  repeats of each of the 12 questions, ignoring claim order and call indices.
+  **Same score outcome** compares pass, fail or review separately. An error
+  rules out both measures for that question. Repeated failures can be consistent.
+- **Same evidence** requires operational trials with matching nonempty SHA-256
+  fingerprints across repeats for each MCP retrieval task (G001–G009).
+  The fingerprint covers tools, arguments and complete returned payloads,
+  including record IDs and result order. It ignores call order, retrieval
+  timestamps and `calculation.evaluated_at_utc`. Live records may change.
+  Baseline evidence is N/A.
+- **Passed every trial** requires an operational pass on every repetition.
+  The eight fixed tasks count in each arm. MCP also includes G009 because
+  only MCP can demonstrate a real 404. Compare the fixed scores across arms
+  separately from this measure.
+
+For example, the same G009 abstention after a confirmed 404 and a 503 repeats
+the answer but fails outcome consistency, evidence consistency and repeated
+success. Only the 404 trial counts as operational. Single trials have no
+repeatability measures. Repetitions do not add unique questions.
 
 **Review** flags judgments requiring current evidence. Review rows remain
 outside the fixed comparison even when a structural check fails. A nonzero
@@ -96,6 +131,6 @@ remain in the report. Inspect error counts before interpreting a difference.
 
 ## Offline checks
 
-`python -m pytest -q tests/test_agent_evaluation.py` uses scripted predictions,
+`python -m pytest -q tests/test_agent_evaluation.py tests/test_evaluation_integrity.py` uses scripted predictions,
 the in-process MCP server and mocked government HTTP responses. Fixture
 scores test arithmetic and isolation only. No live benchmark is included.

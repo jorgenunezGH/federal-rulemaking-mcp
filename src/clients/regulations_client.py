@@ -8,6 +8,7 @@ import requests
 from dotenv import load_dotenv
 
 from src.models import DOCKET_ID_PATTERN, DOCUMENT_ID_PATTERN
+from src.strict_json import unique_object
 
 load_dotenv()
 
@@ -176,7 +177,7 @@ def _get(resource, identifier=None, params=None):
             allow_redirects=False,
         )
         if resp.status_code == 200:
-            payload = resp.json()
+            payload = resp.json(object_pairs_hook=unique_object)
             validate_payload(payload, resource, identifier)
             return payload
     except (requests.RequestException, ValueError):

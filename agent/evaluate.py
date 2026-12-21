@@ -47,15 +47,68 @@ def questions():
     return [item["query"] for item in csv.DictReader(io.StringIO(raw))]
 
 
+def pairing_problem(rows):
+    """Require the full planned grid, including both arms of every trial."""
+    if {row.get("mode") for row in rows} != set(MODES):
+        return "Both evaluation modes are required."
+    plan = rows[0]
+    repetitions = plan.get("repetitions")
+    prompts = {f"G{i:03}": q for i, q in enumerate(questions(), 1)}
+    if (
+        type(repetitions) is not int
+        or repetitions < 1
+        or len(rows) != len(prompts) * len(MODES) * repetitions
+    ):
+        return "Incomplete trial grid."
+    seen = set()
+    times = {}
+    for row in rows:
+        if any(
+            not row.get(k) or row[k] != plan.get(k)
+            for k in (
+                "run_id",
+                "requested_model",
+                "dataset_sha256",
+                "prompt_sha256",
+                "rubric",
+                "repetitions",
+            )
+        ):
+            return "Run metadata differs or is missing."
+        question, trial = row.get("question_id"), row.get("trial")
+        if type(trial) is not int or not 1 <= trial <= repetitions:
+            return "Unexpected trial number."
+        if question not in prompts or row.get("query") != prompts[question]:
+            return "Question does not match the golden dataset."
+        pair = (question, trial)
+        key = (*pair, row["mode"])
+        if key in seen:
+            return "Duplicate trial observation."
+        seen.add(key)
+        if not row.get("as_of") or times.setdefault(pair, row["as_of"]) != row["as_of"]:
+            return "Paired timestamps differ or are missing."
+        if (
+            not row.get("models")
+            or any(not isinstance(v, str) or not v.strip() for v in row["models"])
+            or row.get("final_response_complete") is not True
+            or row["status"] == "error"
+        ):
+            return "At least one attempt lacks a validated final response."
+    # Count, membership and uniqueness imply the complete grid.
+    return None
+
+
 def comparison(rows):
     report = {"modes": summarize(rows), "fixed_delta_percentage_points": None}
-    versions = sorted({v for row in rows for v in row["models"]})
+    versions = sorted(
+        {v for row in rows for v in row.get("models") or [] if isinstance(v, str)}
+    )
     report["model_versions"] = versions
-    if (
-        len(report["modes"]) == 2
-        and len(versions) == 1
-        and all(r["models"] for r in rows)
-    ):
+    problem = pairing_problem(rows)
+    if not problem and (len(versions) != 1 or not versions[0]):
+        problem = "Model versions differ or are missing."
+    report["comparison_suppressed_reason"] = problem
+    if not problem:
         report["fixed_delta_percentage_points"] = round(
             100
             * (
@@ -75,7 +128,7 @@ def markdown(report):
         "",
         "Only the eight fixed questions contribute to the comparison. Errors count as misses.",
         "",
-        "| Mode | Facts | Scope | Fixed passes | Accuracy | Errors | Review | Consistent repeats | Median seconds |",
+        "| Mode | Facts | Scope | Fixed passes | Accuracy | Errors | Review | Identical answers | Median seconds |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for mode, m in report["modes"].items():
@@ -88,13 +141,33 @@ def markdown(report):
             f"| {mode} | {m['factual_passes']}/{m['factual_attempts']} | {m['scope_passes']}/{m['scope_attempts']} | {m['fixed_passes']}/{m['fixed_attempts']} | {m['fixed_accuracy']:.1%} | "
             f"{m['outcomes'].get('error', 0)} | {m['outcomes'].get('review', 0)} | {stable} | {m['median_seconds']:.2f} |"
         )
+    lines.extend(
+        [
+            "",
+            "## Reliability",
+            "",
+            "| Mode | Operational completions | Same score outcome | Same evidence | Passed every trial |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+
+    def ratio(numerator, denominator):
+        return f"{numerator}/{denominator}" if denominator else "N/A"
+
+    for mode, stats in report["modes"].items():
+        lines.append(
+            f"| {mode} | {stats['operational_completions']}/{stats['attempts']} | "
+            f"{ratio(stats['consistent_outcomes'], stats['repeated_questions'])} | "
+            f"{ratio(stats['consistent_evidence'], stats['evidence_questions'])} | "
+            f"{ratio(stats['reliable_passes'], stats['reliable_questions'])} |"
+        )
     delta = report["fixed_delta_percentage_points"]
     lines.extend(
         [
             "",
             f"MCP minus baseline = {delta:+.2f} percentage points."
             if delta is not None
-            else "No comparable paired difference available.",
+            else "Comparison withheld. " + report["comparison_suppressed_reason"],
             "",
             "Review dynamic records, relevance and completeness before interpreting these results.",
         ]
@@ -186,6 +259,16 @@ async def evaluate(
                         {
                             key: row[key]
                             for key in (
+                                "run_id",
+                                "requested_model",
+                                "dataset_sha256",
+                                "prompt_sha256",
+                                "rubric",
+                                "repetitions",
+                                "query",
+                                "trial",
+                                "as_of",
+                                "final_response_complete",
                                 "mode",
                                 "models",
                                 "status",

@@ -8,6 +8,8 @@ from typing import Literal
 import requests
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.strict_json import unique_object
+
 TOOLS = {
     "search_rulemaking_documents",
     "get_document_details",
@@ -59,7 +61,7 @@ class Answer(BaseModel):
 
 
 def parse_answer(raw):
-    answer = Answer.model_validate_json(raw)
+    answer = Answer.model_validate(json.loads(raw, object_pairs_hook=unique_object))
     if answer.status != "answered":
         expected = (
             {"unavailable", "not_found"}
@@ -139,8 +141,13 @@ def complete(messages, tools, model, key):
         timeout=60,
     )
     response.raise_for_status()
-    body = response.json()
-    return body["model"], body["choices"][0]["message"]
+    body = response.json(object_pairs_hook=unique_object)
+    choice = body["choices"][0]
+    message = choice["message"]
+    expected = "tool_calls" if message.get("tool_calls") else "stop"
+    if choice.get("finish_reason") != expected:
+        raise ValueError("Incomplete model response")
+    return body["model"], message
 
 
 async def discover(client):
@@ -193,7 +200,9 @@ async def research(query, client, tools, ask, trace, redact, *, prompt=PROMPT):
             name = function["name"]
             if name not in TOOLS:
                 raise ValueError("Unexpected tool")
-            args = json.loads(redact(function["arguments"]))
+            args = json.loads(
+                redact(function["arguments"]), object_pairs_hook=unique_object
+            )
             if not isinstance(args, dict):
                 raise TypeError("Tool arguments must be an object")
             entry = {"tool": name, "arguments": args, "started": now()}
@@ -204,7 +213,9 @@ async def research(query, client, tools, ask, trace, redact, *, prompt=PROMPT):
             elif result.structured_content is not None:
                 data = json.loads(redact(json.dumps(result.structured_content)))
             else:
-                data = json.loads(redact(result.content[0].text))
+                data = json.loads(
+                    redact(result.content[0].text), object_pairs_hook=unique_object
+                )
             batch = index_records(data, len(calls), name)
             records.update(batch)
             entry.update(retrieved=now(), response=data, record_keys=list(batch))
