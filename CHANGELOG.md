@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v0.3.0 agent accuracy and reliability evaluation
+## [v0.3.0] — Agent accuracy and reliability evaluation
 
 - Compare MCP and model-only answers on the same 12 questions with repeated trials.
 - Score five factual tasks and three scope decisions. Report time-dependent,
