@@ -308,7 +308,7 @@ real secret to protect.
 | Storage | Environment variable via `.env`, excluded by `.gitignore` |
 | Template | `.env.example` contains a placeholder only |
 | Logging | Key never written to logs, responses, or error messages |
-| Error messages | Rate limit message is a fixed string; other upstream bodies truncated to 200 characters |
+| Error messages | Current client discards upstream error bodies. Historical S12c tested truncation. |
 | Verification | `test_rate_limit_error_does_not_leak_response_body` mocks a 429 containing a credential-like string and asserts it does not appear in the raised error |
 | Repository scan | All tracked Python, Markdown, JSON, CSV, text, and INI files scanned for assigned key values; none found |
 

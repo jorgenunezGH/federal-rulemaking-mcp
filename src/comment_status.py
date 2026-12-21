@@ -16,10 +16,11 @@ def parse_api_date(value: str | None) -> datetime | None:
     Returns None on absent or unparseable input rather than raising, so a
     single malformed date cannot fail an entire status assessment.
     """
-    if not value:
+    if not isinstance(value, str) or not value:
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.utcoffset() is not None else None
     except ValueError:
         return None
 
@@ -41,7 +42,13 @@ def resolve_comment_status(
     start = parse_api_date(attrs.get("commentStartDate"))
     end = parse_api_date(attrs.get("commentEndDate"))
     within = attrs.get("withinCommentPeriod")
-    allows_late = bool(attrs.get("allowLateComments"))
+    allows_late = attrs.get("allowLateComments")
+    unknown = (
+        CommentStatus.UNKNOWN,
+        "Comment eligibility could not be determined. Consult the official record.",
+        None,
+        None,
+    )
 
     if attrs.get("withdrawn"):
         return (
@@ -51,7 +58,27 @@ def resolve_comment_status(
             None,
         )
 
+    # An active window alone cannot establish that submissions are accepted.
+    # The reverse combination can be legitimate for late comments.
+    if within is True and attrs.get("openForComment") is False:
+        return unknown
+
+    if (
+        (attrs.get("commentStartDate") is not None and start is None)
+        or (attrs.get("commentEndDate") is not None and end is None)
+        or (start and end and start > end)
+    ):
+        return unknown
+
     if start is None and end is None:
+        # Omitted fields may indicate a partial response. Require explicit evidence.
+        if not (
+            {"commentStartDate", "commentEndDate"} <= attrs.keys()
+            and within is False
+            and attrs.get("openForComment") is not True
+            and allows_late is not True
+        ):
+            return unknown
         return (
             CommentStatus.NOT_APPLICABLE,
             "This document does not have a public comment period.",
@@ -89,6 +116,13 @@ def resolve_comment_status(
         return (CommentStatus.OPEN, summary, remaining, None)
 
     if end and now > end:
+        if within is not False or allows_late is None:
+            return unknown
+        if (
+            attrs.get("openForComment") is not None
+            and attrs["openForComment"] != allows_late
+        ):
+            return unknown
         elapsed = (now - end).days
         if allows_late:
             summary = (
@@ -109,10 +143,4 @@ def resolve_comment_status(
         )
         return (CommentStatus.CLOSED, summary, None, elapsed)
 
-    # Dates exist but the flags do not resolve cleanly. Report the
-    # uncertainty rather than guessing a status.
-    summary = (
-        "Comment period status could not be determined from the "
-        "available fields. Consult the source record directly."
-    )
-    return (CommentStatus.NOT_APPLICABLE, summary, None, None)
+    return unknown

@@ -72,3 +72,10 @@ Mitigation applied at design time: tool names state the analyst question
 they answer, and descriptions specify when to use each tool relative to the
 others. Whether that is sufficient for unambiguous LLM selection remains
 unverified.
+
+## Historical results
+
+The 22 recorded passes cover tool functionality. Direct calls cannot measure
+agent selection, so all tool_selection_accuracy cells are blank. S10 has no
+recorded latency and cannot substantiate a latency pass. Retain its functional
+result and exclude missing times from timing statistics. S17 is an aggregate.

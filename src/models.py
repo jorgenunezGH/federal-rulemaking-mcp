@@ -139,6 +139,7 @@ class CommentStatus(str, Enum):
     CLOSED_LATE_ACCEPTED = "closed_late_comments_accepted"
     CLOSED = "closed"
     NOT_YET_OPEN = "not_yet_open"
+    UNKNOWN = "unknown"
     NOT_APPLICABLE = "not_applicable"
     WITHDRAWN = "withdrawn"
 
@@ -156,6 +157,14 @@ class CommentRequirementsInput(BaseModel):
         ),
     )
 
+class CommentCalculation(BaseModel):
+    """Exact resolver inputs, preserving absent versus explicitly null fields."""
+
+    version: str
+    evaluated_at_utc: str
+    inputs: dict[str, str | bool | None]
+
+
 class CommentRequirementsOutput(BaseModel):
     """Resolved comment period status for a rulemaking document.
 
@@ -166,6 +175,7 @@ class CommentRequirementsOutput(BaseModel):
 
     document_id: str
     title: str
+    calculation: CommentCalculation
     status: CommentStatus
     summary: str
     accepting_comments: bool

@@ -6,7 +6,7 @@ synthetic attribute dictionaries so they run offline and deterministically
 regardless of how live comment windows shift over time.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from src.comment_status import parse_api_date, resolve_comment_status
 from src.models import CommentRequirementsInput, CommentStatus
 
-NOW = datetime(2026, 9, 1, tzinfo=timezone.utc)
+NOW = datetime(2026, 9, 1, tzinfo=UTC)
 
 
 def _iso(dt: datetime) -> str:
@@ -81,7 +81,14 @@ def test_withdrawn_takes_precedence():
 
 def test_no_dates_reports_not_applicable():
     """A document with no comment dates has no comment period."""
-    status, _, _, _ = resolve_comment_status({}, NOW)
+    status, _, _, _ = resolve_comment_status(
+        {
+            "commentStartDate": None,
+            "commentEndDate": None,
+            "withinCommentPeriod": False,
+        },
+        NOW,
+    )
     assert status is CommentStatus.NOT_APPLICABLE
 
 
@@ -149,8 +156,9 @@ def test_contradictory_flags_reports_uncertainty():
         "commentEndDate": _iso(NOW + timedelta(days=10)),
     }
     status, summary, _, _ = resolve_comment_status(attrs, NOW)
-    assert status is CommentStatus.NOT_APPLICABLE
+    assert status is CommentStatus.UNKNOWN
     assert "could not be determined" in summary.lower()
+
 
 def test_within_period_flag_overrides_stale_end_date():
     """The API's withinCommentPeriod flag takes precedence over date math.
@@ -193,3 +201,26 @@ def test_open_period_ending_today_reports_zero_days():
     assert status is CommentStatus.OPEN
     assert remaining == 0
     assert "closing today" in summary
+
+
+@pytest.mark.parametrize("start_offset", [-10, 5])
+def test_conflicting_eligibility_flags_override_date_inferences(start_offset):
+    attrs = {
+        "commentStartDate": _iso(NOW + timedelta(days=start_offset)),
+        "commentEndDate": _iso(NOW + timedelta(days=10)),
+        "withinCommentPeriod": True,
+        "openForComment": False,
+    }
+    status, _, remaining, elapsed = resolve_comment_status(attrs, NOW)
+    assert status is CommentStatus.UNKNOWN
+    assert remaining is None and elapsed is None
+
+
+@pytest.mark.parametrize("open_flag", [None, True])
+def test_no_explicit_conflict_preserves_open_status(open_flag):
+    attrs = {
+        "commentEndDate": _iso(NOW + timedelta(days=10)),
+        "withinCommentPeriod": True,
+        "openForComment": open_flag,
+    }
+    assert resolve_comment_status(attrs, NOW)[0] is CommentStatus.OPEN

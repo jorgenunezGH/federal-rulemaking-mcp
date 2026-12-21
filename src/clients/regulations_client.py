@@ -1,10 +1,13 @@
 """Thin client for the Regulations.gov API v4."""
 
 import os
+import re
 from typing import Any
 
 import requests
 from dotenv import load_dotenv
+
+from src.models import DOCKET_ID_PATTERN, DOCUMENT_ID_PATTERN
 
 load_dotenv()
 
@@ -15,6 +18,21 @@ API_KEY: str | None = os.getenv("REGULATIONS_API_KEY")
 class RegulationsClientError(Exception):
     """Raised when the Regulations.gov API returns an error."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+    def public_error(self) -> dict:
+        """Allow only controlled messages across the MCP boundary."""
+        code, message = {
+            403: ("ACCESS_DENIED", "Access denied."),
+            429: ("RATE_LIMITED", "Rate limit reached. Please wait and retry."),
+        }.get(self.status, ("UPSTREAM_ERROR", "Government data unavailable."))
+        if isinstance(self, DocumentNotFoundError):
+            code, message = "NOT_FOUND", "Record not found."
+        return {"error_code": code, "http_status": self.status, "message": message}
+
+
 class DocumentNotFoundError(RegulationsClientError):
     """Raised when a requested document or docket does not exist.
 
@@ -22,6 +40,94 @@ class DocumentNotFoundError(RegulationsClientError):
     a specific "not found" message to the agent rather than an opaque
     API failure. A missing record is an expected outcome, not a fault.
     """
+
+
+class InvalidRecordError(RegulationsClientError):
+    """A successful HTTP response failed the evidence contract."""
+
+    def __init__(self):
+        super().__init__("Invalid upstream record", 200)
+
+    def public_error(self) -> dict:
+        return {
+            "error_code": "INVALID_UPSTREAM_RECORD",
+            "http_status": 200,
+            "message": "Incomplete or inconsistent government record. Abstain from conclusions.",
+        }
+
+
+def validate_payload(payload, resource, identifier):
+    """Check the entire response before exposing any record or source link."""
+    if not isinstance(payload, dict) or payload.get("errors"):
+        raise InvalidRecordError()
+    data = payload.get("data")
+    if identifier is None:
+        meta = payload.get("meta", {})
+        if not isinstance(data, list) or not isinstance(meta, dict):
+            raise InvalidRecordError()
+        total = meta.get("totalElements", len(data))
+        if type(total) is not int or total < len(data) or (not data and total):
+            raise InvalidRecordError()
+        records = data
+    else:
+        records = [data]
+
+    pattern = DOCUMENT_ID_PATTERN if resource == "documents" else DOCKET_ID_PATTERN
+    for record in records:
+        if not isinstance(record, dict):
+            raise InvalidRecordError()
+        actual = record.get("id")
+        attrs = record.get("attributes")
+        if (
+            not isinstance(actual, str)
+            or not re.fullmatch(pattern, actual)
+            or (identifier is not None and actual != identifier)
+            or record.get("type", resource)
+            not in (resource, resource.removesuffix("s"))
+            or not isinstance(attrs, dict)
+            or not attrs
+        ):
+            raise InvalidRecordError()
+        title = attrs.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise InvalidRecordError()
+        for key in (
+            "openForComment",
+            "withinCommentPeriod",
+            "allowLateComments",
+            "withdrawn",
+        ):
+            if attrs.get(key) is not None and type(attrs[key]) is not bool:
+                raise InvalidRecordError()
+        for key in (
+            "documentType",
+            "postedDate",
+            "subtype",
+            "agencyId",
+            "docketId",
+            "frDocNum",
+            "frVolNum",
+            "commentStartDate",
+            "commentEndDate",
+            "docketType",
+            "shortTitle",
+            "program",
+            "rin",
+            "effectiveDate",
+            "modifyDate",
+        ):
+            if attrs.get(key) is not None and not isinstance(attrs[key], str):
+                raise InvalidRecordError()
+        keywords = attrs.get("keywords")
+        if keywords is not None and (
+            not isinstance(keywords, list)
+            or not all(isinstance(k, str) for k in keywords)
+        ):
+            raise InvalidRecordError()
+        count = attrs.get("pageCount")
+        if count is not None and (type(count) is not int or count < 0):
+            raise InvalidRecordError()
+
 
 def _headers() -> dict[str, str]:
     """Build request headers with the API key."""
@@ -48,78 +154,39 @@ def search_documents(
     if document_type:
         params["filter[documentType]"] = document_type
 
-    resp = requests.get(
-        f"{BASE_URL}/documents",
-        headers=_headers(),
-        params=params,
-        timeout=10,
-    )
-    if resp.status_code == 429:
-        raise RegulationsClientError(
-            "Rate limit reached. Please wait and retry."
-        )
-    if resp.status_code != 200:
-        raise RegulationsClientError(
-            f"API error {resp.status_code}: {resp.text[:200]}"
-        )
+    return _get("documents", params=params)
 
-    data: dict[str, Any] = resp.json()
-    return data
 
 def get_document(document_id: str) -> dict[str, Any]:
-    """Retrieve a single rulemaking document by its identifier.
+    return _get("documents", document_id)
 
-    Returns the raw API JSON. Translation into the agent-facing shape
-    happens in the tool layer so this client stays a thin, testable
-    boundary around the HTTP call.
-    """
-    resp = requests.get(
-        f"{BASE_URL}/documents/{document_id}",
-        headers=_headers(),
-        timeout=10,
-    )
-
-    if resp.status_code == 404:
-        raise DocumentNotFoundError(
-            f"No document found with ID '{document_id}'."
-        )
-    if resp.status_code == 429:
-        raise RegulationsClientError(
-            "Rate limit reached. Please wait and retry."
-        )
-    if resp.status_code != 200:
-        raise RegulationsClientError(
-            f"API error {resp.status_code}: {resp.text[:200]}"
-        )
-
-    data: dict[str, Any] = resp.json()
-    return data
 
 def get_docket(docket_id: str) -> dict[str, Any]:
-    """Retrieve a single docket by its Regulations.gov identifier.
+    return _get("dockets", docket_id)
 
-    Reuses DocumentNotFoundError rather than defining a separate docket
-    exception — from the agent's perspective, "the record you asked for
-    does not exist" is the same actionable outcome either way.
-    """
-    resp = requests.get(
-        f"{BASE_URL}/dockets/{docket_id}",
-        headers=_headers(),
-        timeout=10,
-    )
 
-    if resp.status_code == 404:
-        raise DocumentNotFoundError(
-            f"No docket found with ID '{docket_id}'."
+def _get(resource, identifier=None, params=None):
+    path = resource if identifier is None else f"{resource}/{identifier}"
+    try:
+        resp = requests.get(
+            f"{BASE_URL}/{path}",
+            headers=_headers(),
+            params=params,
+            timeout=10,
+            allow_redirects=False,
         )
-    if resp.status_code == 429:
+        if resp.status_code == 200:
+            payload = resp.json()
+            validate_payload(payload, resource, identifier)
+            return payload
+    except (requests.RequestException, ValueError):
+        raise RegulationsClientError("Government data unavailable.") from None
+
+    status = resp.status_code
+    if status == 404 and identifier is not None:
+        raise DocumentNotFoundError(f"No record found with ID '{identifier}'.", status)
+    if status == 429:
         raise RegulationsClientError(
-            "Rate limit reached. Please wait and retry."
+            "Rate limit reached. Please wait and retry.", status
         )
-    if resp.status_code != 200:
-        raise RegulationsClientError(
-            f"API error {resp.status_code}: {resp.text[:200]}"
-        )
-
-    data: dict[str, Any] = resp.json()
-    return data
+    raise RegulationsClientError(f"API error {status}", status)

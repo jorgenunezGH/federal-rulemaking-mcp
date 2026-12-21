@@ -172,7 +172,7 @@ All tests run offline. Upstream failure conditions — rate limiting, server
 errors, timeouts, unauthorized responses — are verified by mocking the HTTP
 layer rather than by exhausting the live 1,000-per-hour quota.
 
-### Evaluation scenarios
+### Tool-level evaluation scenarios
 
 | Measure | Result |
 | --- | --- |
@@ -231,6 +231,10 @@ remediation, Node.js installation, or access to a hosted environment.
 
 ## Evaluation
 
+Run the [research agent](docs/research_agent.md) against the 12 golden questions
+with in-process MCP and local claim-level traces. The 22 historical passes below
+measure tool functionality. Agent accuracy remains unmeasured.
+
 | File | Purpose |
 | --- | --- |
 | [`evaluations/scenario_set.json`](evaluations/scenario_set.json) | Deterministic test scenarios |
@@ -251,12 +255,10 @@ This server is read-only and does not determine organizational authority.
 Authorization decisions remain with the calling system and the human
 operator.
 
-- Only HTTP GET requests are issued
-- No persistence or caching beyond the request
-- No personally identifiable information retrieved
-- API key read from an environment variable; never logged
-- Error messages truncate upstream responses to avoid leaking context
-- Every result includes a `source_url` for provenance
+- The server reads Regulations.gov via GET and discards upstream error bodies.
+- The optional agent sends public research data to OpenAI and saves local traces.
+- Keep API credentials outside source control and review traces before sharing.
+- Claims must match cited field values exactly. Analysts verify relevance and completeness.
 
 Full detail, including the documented precedence decision on contradictory
 API flags: [`docs/security_and_governance.md`](docs/security_and_governance.md)
@@ -370,7 +372,7 @@ at any point during this project.**
 | Comment status resolution | 6 branches verified |
 | Tools implemented | 4 of 4 |
 | Unit test suite | 85 passing |
-| Evaluation scenarios | 22 of 22 executed, 22 of 22 passed |
+| Tool-level evaluation scenarios | 22 of 22 executed, 22 of 22 passed |
 | Local MCP runtime | Blocked — managed-workstation DLL restriction |
 | MCP Inspector | Pending Node.js installation |
 | Write integration | Deferred |
