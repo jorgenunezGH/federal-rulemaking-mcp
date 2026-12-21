@@ -44,7 +44,7 @@ by agency or document type.
 | `page_size` below 5 or above 250 | Validation error before any network call |
 | No matches | Empty list with message "No matching documents found." |
 | Rate limit (429) | Message with retry guidance |
-| Upstream error | Truncated, sanitized message |
+| Upstream error | Fixed message, error_code and http_status when available |
 
 **Design note:** The upstream API rejects `page_size` below 5 with an HTTP
 400. That floor is enforced at the model layer so the agent receives a
@@ -90,7 +90,7 @@ specific validation reason rather than an opaque upstream failure.
 | Malformed ID | Validation error before any network call |
 | ID not found (404) | `DocumentNotFoundError` caught; clear "not found" message |
 | Rate limit (429) | Message with retry guidance |
-| Upstream error | Truncated, sanitized message |
+| Upstream error | Fixed message, error_code and http_status when available |
 
 **Design note:** ID format is validated before the request. A malformed ID
 sent upstream returns a 404 indistinguishable from a genuinely missing
@@ -177,6 +177,7 @@ another into a single unambiguous status.
 | `document_id` | string | |
 | `title` | string | |
 | `status` | enum | See status values below |
+| `calculation` | object | Rule version, evaluated_at_utc and supplied resolver inputs, including withinCommentPeriod when present |
 | `summary` | string | Plain-language, quotable in a briefing |
 | `accepting_comments` | boolean | True for `open` and `closed_late_comments_accepted` |
 | `comment_start_date` | string or null | ISO 8601 |

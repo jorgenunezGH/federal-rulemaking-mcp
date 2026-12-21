@@ -114,8 +114,8 @@ def test_not_found_is_subclass_of_client_error(mock_get):
 
 
 @patch("src.clients.regulations_client.requests.get")
-def test_server_error_truncates_response_body(mock_get):
-    """A 500 response body is truncated to limit leaked context."""
+def test_server_error_omits_response_body(mock_get):
+    """No part of a 500 response body should cross the client boundary."""
     long_body = "x" * 500
     mock_get.return_value = _response(500, long_body)
 
@@ -124,7 +124,7 @@ def test_server_error_truncates_response_body(mock_get):
 
     message = str(exc.value)
     assert "500" in message
-    # Body is truncated to 200 characters, so the full 500 must not appear.
+    assert long_body[:10] not in message
     assert long_body not in message
 
 

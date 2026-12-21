@@ -255,12 +255,10 @@ This server is read-only and does not determine organizational authority.
 Authorization decisions remain with the calling system and the human
 operator.
 
-- Only HTTP GET requests are issued
-- No persistence or caching beyond the request
-- No personally identifiable information retrieved
-- API key read from an environment variable; never logged
-- Error messages truncate upstream responses to avoid leaking context
-- Every result includes a `source_url` for provenance
+- The server reads Regulations.gov via GET and discards upstream error bodies.
+- The optional agent sends public research data to OpenAI and saves local traces.
+- Keep API credentials outside source control and review traces before sharing.
+- Claims must match cited field values exactly. Analysts verify relevance and completeness.
 
 Full detail, including the documented precedence decision on contradictory
 API flags: [`docs/security_and_governance.md`](docs/security_and_governance.md)

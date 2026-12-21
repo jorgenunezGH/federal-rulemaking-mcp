@@ -5,13 +5,12 @@ HTTP interaction lives in src/clients/regulations_client.py, so each
 concern can be tested and reviewed in isolation.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from mcp.server import MCPServer
 from pydantic import ValidationError
 
 from src.clients.regulations_client import (
-    DocumentNotFoundError,
     RegulationsClientError,
     get_docket,
     get_document,
@@ -78,11 +77,7 @@ def search_rulemaking_documents(
             page_size=params.page_size,
         )
     except RegulationsClientError as e:
-        return SearchOutput(
-            total_found=0,
-            results=[],
-            message=f"Search could not be completed: {e}",
-        ).model_dump()
+        return {"results": [], "total_found": 0, **e.public_error()}
 
     data = raw.get("data", [])
     total = raw.get("meta", {}).get("totalElements", len(data))
@@ -136,17 +131,11 @@ def get_document_details(document_id: str) -> dict:
 
     try:
         raw = get_document(params.document_id)
-    except DocumentNotFoundError as e:
-        return {
-            "document_id": document_id,
-            "source_url": "",
-            "message": str(e),
-        }
     except RegulationsClientError as e:
         return {
             "document_id": document_id,
             "source_url": "",
-            "message": f"Could not retrieve document: {e}",
+            **e.public_error(),
         }
 
     data = raw.get("data", {})
@@ -193,17 +182,11 @@ def get_docket_details(docket_id: str) -> dict:
 
     try:
         raw = get_docket(params.docket_id)
-    except DocumentNotFoundError as e:
-        return {
-            "docket_id": docket_id,
-            "source_url": "",
-            "message": str(e),
-        }
     except RegulationsClientError as e:
         return {
             "docket_id": docket_id,
             "source_url": "",
-            "message": f"Could not retrieve docket: {e}",
+            **e.public_error(),
         }
 
     data = raw.get("data", {})
@@ -263,17 +246,11 @@ def get_comment_requirements(document_id: str) -> dict:
     # get_document rather than issuing a separate request.
     try:
         raw = get_document(params.document_id)
-    except DocumentNotFoundError as e:
-        return {
-            "document_id": document_id,
-            "source_url": "",
-            "message": str(e),
-        }
     except RegulationsClientError as e:
         return {
             "document_id": document_id,
             "source_url": "",
-            "message": f"Could not retrieve comment requirements: {e}",
+            **e.public_error(),
         }
 
     data = raw.get("data", {})
@@ -282,7 +259,7 @@ def get_comment_requirements(document_id: str) -> dict:
 
     # Capture a single reference time so every derived date figure in the
     # response is internally consistent.
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     status, summary, days_remaining, days_since_closed = resolve_comment_status(
         attrs, now
@@ -300,6 +277,16 @@ def get_comment_requirements(document_id: str) -> dict:
     return CommentRequirementsOutput(
         document_id=resolved_id,
         title=attrs.get("title", "No title available"),
+        calculation={
+            "version": "comment-status-v1",
+            "evaluated_at_utc": now.isoformat(),
+            "inputs": {
+                key: attrs[key] for key in (
+                    "commentStartDate", "commentEndDate", "withinCommentPeriod",
+                    "allowLateComments", "withdrawn",
+                ) if key in attrs
+            },
+        },
         status=status,
         summary=summary,
         accepting_comments=accepting,

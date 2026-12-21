@@ -2,7 +2,7 @@
 
 **Track:** Service "Read" Integration
 **Author:** Jorge Nunez
-**Last updated:** 2026-09-03
+**Scope:** Read-only server and optional research agent
 
 ---
 
@@ -17,7 +17,7 @@ government system.
 
 ---
 
-## Boundaries
+## Server boundaries
 
 | Boundary | Implementation | Status |
 | --- | --- | --- |
@@ -30,21 +30,20 @@ government system.
 
 ---
 
-## Secrets Handling
+## Server secrets
 
 - API key is read from an environment variable via `.env`
 - `.env` is excluded by `.gitignore` and never committed
 - `.env.example` provides a placeholder-only template
 - The API key is never written to logs, responses, or error messages
-- Error messages truncate upstream API responses to 200 characters to
-  avoid leaking request context
+- The client discards upstream error bodies and disables redirects
 
 Verified by scanning all tracked Python, Markdown, JSON, CSV, text, and
 INI files for assigned key values. No exposed credentials found.
 
 ---
 
-## Data Handling
+## Server data handling
 
 | Consideration | Position |
 | --- | --- |
@@ -81,18 +80,18 @@ Covered by scenarios S04 and S07.
 | Upstream 404 | `DocumentNotFoundError` caught; clear "not found" message | Implemented | S06, S09, S12b |
 | Upstream 403 | Client error raised, not empty results | Implemented | S12e, mocked |
 | Upstream 429 (rate limit) | Graceful error with retry guidance | Implemented | S12, mocked |
-| Upstream 500 | Status code reported; body truncated to 200 characters | Implemented | S12c, mocked |
+| Upstream 500 | Status code reported; body discarded | Implemented | S12c, mocked |
 | Upstream timeout | 10-second timeout on every request | Implemented | S12d |
 | Contradictory upstream data | Explicit uncertainty rather than an inferred answer | Implemented | S11 tests |
 
 No condition produces a stack trace to the caller.
 
-**Error messages do not echo upstream response bodies.** The rate limit
-message is a fixed string, and other upstream errors truncate the body to
-200 characters. Verified by
-`test_rate_limit_error_does_not_leak_response_body`, which mocks a 429
-whose body contains a credential-like string and asserts it does not appear
-in the raised error.
+For upstream failures, MCP returns a controlled message, error code and
+HTTP status when available. Search failures have an error code even when
+the result list is empty. A successful search with no matches has none.
+Do not treat a service failure as evidence that a record does not exist.
+The offline test `test_error_boundary_and_replay` checks all four tools for
+diagnostic leakage into the model conversation and saved traces.
 
 ---
 
@@ -189,10 +188,10 @@ See `environment_constraints.md` for full diagnostics.
 | 3 | Agent | Calls `get_document_details` | Full metadata plus parent `docket_id` |
 | 4 | Agent | Calls `get_docket_details` | Docket context plus derived `is_rulemaking` |
 | 5 | Agent | Calls `get_comment_requirements` | Resolved status, summary, conditional `comment_url` |
-| 6 | Analyst | Receives cited summary | Briefing-ready output with provenance |
+| 6 | Analyst | Receives cited summary | Draft evidence for human review |
 
-Only HTTP GET requests are issued at any step. No POST, PUT, PATCH, or
-DELETE. Comment status resolution runs in `src/comment_status.py` with no
+The server uses GET for Regulations.gov. The optional agent sends POST
+requests to the model provider. Comment status resolution runs in `src/comment_status.py` with no
 network or MCP dependency, which is why it can be tested on a workstation
 where the transport layer cannot start.
 
@@ -204,7 +203,7 @@ where the transport layer cannot start.
 | Upstream 404 | `DocumentNotFoundError`; clear "not found" message |
 | Upstream 403 | Client error raised, not empty results |
 | Upstream 429 | Graceful error with retry guidance |
-| Upstream 500 | Status reported, response body truncated to 200 characters |
+| Upstream 500 | Status reported, response body discarded |
 | Upstream timeout | 10-second limit on every request |
 | Contradictory comment flags | Explicit "could not be determined" status |
 
@@ -216,11 +215,11 @@ No condition produces a stack trace to the caller.
 | --- | --- | --- | --- |
 | 1 | MCP protocol endpoint | Malformed or hostile tool input causing errors or unintended requests | Pydantic validation on every input; ID format patterns; `page_size` bounded 5–250; validation precedes any network call |
 | 2 | Outbound HTTP requests | Server abused to reach unintended endpoints | Base URL hardcoded in `regulations_client.py`; no user-supplied URLs; path segments come only from validated ID patterns |
-| 3 | API key handling | Credential leaked through logs or error messages | Key read from environment, never logged; rate limit errors use a fixed string; other upstream bodies truncated to 200 characters; verified by `test_rate_limit_error_does_not_leak_response_body` |
+| 3 | API key handling | Credential leaked through logs or error messages | Key read from environment, never logged; rate limit errors use a fixed string; upstream error bodies discarded; verified by `test_rate_limit_error_does_not_leak_response_body` |
 | 4 | Upstream response content | Malicious or malformed API response propagating to the agent | Responses parsed into Pydantic output models; absent fields normalized; unresolvable comment flags return explicit uncertainty rather than an inferred value |
 | 5 | Resource exhaustion | Unresponsive upstream hanging the agent | 10-second timeout on every request, verified by `test_client_timeout_is_configured` |
 
-### Not applicable
+### Outside the server boundary
 
 | Surface | Why |
 | --- | --- |
@@ -229,7 +228,7 @@ No condition produces a stack trace to the caller.
 | Persistence | No caching or storage beyond the request |
 | User data | No user identifiers collected, logged, or transmitted |
 
-### Out of scope
+### Server assumptions
 
 This security model assumes:
 
@@ -237,3 +236,48 @@ This security model assumes:
 - Users trust Regulations.gov as the authoritative source
 - Network egress to `api.regulations.gov` is permitted in the deployment environment
 - The MCP client enforces whatever authorization the calling organization requires — this server does not determine who holds authority
+
+
+## Optional agent and human oversight
+
+Run only in an authorized environment with public research questions and
+records. The agent sends prompts, tool schemas, questions and retrieved
+evidence to OpenAI Chat Completions over HTTPS. It requests `store: false`.
+Confirm provider retention and organizational requirements before use.
+Keep both API keys outside version control. Only the model API receives
+the model key. Government requests use the Regulations.gov key.
+
+The agent permits the four read tools and at most 12 invocations per
+question. Treat retrieved strings and model responses as untrusted data.
+The prompt alone cannot guarantee resistance to instruction injection.
+Review output as data and never execute embedded instructions.
+
+### Evidence checks
+
+An answered claim must reproduce one scalar from a returned record with
+the same JSON type and value. The renderer uses the source value directly.
+A null supports only a report of the null field. Missing fields, conflicting
+values and extra model prose invalidate the answer. Check relevance, source
+completeness, freshness and interpretation manually before relying on it.
+A field match alone cannot establish that the agent answered the question.
+
+For comment status, use the trace's code revision and the response's
+`calculation` object to replay the resolver. The snapshot preserves the
+exact UTC reference time, rule version and supplied inputs, including the
+government window flag. Absent inputs stay absent. Review conflicting
+dates and flags against the official record before acting on a deadline.
+
+### Local trace lifecycle
+
+Each run writes JSONL under `evaluations/traces/`, excluded from Git.
+The directory is requested with owner-only access when created. Verify
+permissions on shared machines and existing directories. Traces contain
+questions, arguments, tool results and raw model output, even for some
+rejected answers. Configured API key redaction cannot remove all sensitive
+content. Restrict access, inspect and sanitize any excerpts before sharing,
+and dispose of traces according to applicable retention requirements.
+These files are editable and provide no tamper protection.
+
+All reviews begin pending. The analyst should independently verify claims
+against official records and document corrections and disposition before
+use. The runner does not approve findings or authorize government action.
